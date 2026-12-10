@@ -5,6 +5,7 @@ package main
 import "core:fmt"
 import "core:strings"
 import NS "core:sys/darwin/Foundation"
+import AK "vendor:darwin/AppKit"
 
 platform_pre_init :: proc() {
 	velocity_multiplier = -15
@@ -12,20 +13,20 @@ platform_pre_init :: proc() {
 platform_post_init :: proc() {
 	user_defaults := NS.UserDefaults.standardUserDefaults()
 	flag_str := NS.String.alloc()->initWithOdinString("AppleMomentumScrollSupported")
-	user_defaults->setBoolForKey(true, flag_str)
+	user_defaults->setBool(true, flag_str)
 }
 platform_dpi_hack :: proc() -> f64 {
 	return -1
 }
 
 open_file_dialog :: proc() -> (string, bool) {
-	panel := NS.OpenPanel.openPanel()
+	panel := AK.OpenPanel.openPanel()
 	panel->setCanChooseFiles(true)
 	panel->setResolvesAliases(true)
 	panel->setCanChooseDirectories(false)
 	panel->setAllowsMultipleSelection(false)
 
-	if panel->runModal() == .OK {
+	if panel->runModal() == AK.ModalResponseOK {
 		urls := panel->URLs()
 		ret_count := urls->count()
 		if ret_count != 1 {

@@ -832,22 +832,21 @@ process_next_json_event :: proc(trace: ^Trace, jp: ^JSONParser, chunk: []u8) -> 
 	return
 }
 
-json_parse :: proc (trace: ^Trace, fd: os.Handle) -> bool {
+json_parse :: proc (trace: ^Trace, fd: ^os.File) -> bool {
 	p := &trace.parser
 	jp := init_json_parser()
 
 	chunk_buffer := make([]u8, 4 * 1024 * 1024)
 	defer delete(chunk_buffer)
 
-	read_size, err := os.read_at(fd, chunk_buffer, 0)
-	if err != nil {
+	full_chunk, ok := get_chunk(p, fd, chunk_buffer)
+	if !ok {
 		post_error(trace, "Unable to read file!")
 		return false
 	}
 
 	// skip until we hit the start of the traceEvents arr
 	last_read: i64 = 0
-	full_chunk := chunk_buffer[:read_size]
 	pre_loop: for p.pos <= i64(trace.total_size) {
 		state := the_skipper(trace, &jp, full_chunk)
 		if p.pos >= i64(trace.total_size) {
@@ -857,14 +856,11 @@ json_parse :: proc (trace: ^Trace, fd: os.Handle) -> bool {
 
 		#partial switch state {
 		case .PartialRead:
-			p.offset = p.pos
-			rd_sz, ok := get_chunk(p, fd, chunk_buffer)
+			full_chunk, ok = get_chunk(p, fd, chunk_buffer)
 			if !ok {
 				post_error(trace, "Failed to read file!")
 				return false
 			}
-
-			full_chunk = chunk_buffer[:rd_sz]
 			continue
 		case .Finished:
 			break pre_loop
@@ -886,14 +882,11 @@ json_parse :: proc (trace: ^Trace, fd: os.Handle) -> bool {
 				last_read = p.pos
 			}
 
-			p.offset = p.pos
-			rd_sz, ok := get_chunk(p, fd, chunk_buffer)
+			full_chunk, ok = get_chunk(p, fd, chunk_buffer)
 			if !ok {
 				post_error(trace, "Failed to read file!")
 				return false
 			}
-
-			full_chunk = chunk_buffer[:rd_sz]
 			continue
 		case .Finished:
 			break hot_loop

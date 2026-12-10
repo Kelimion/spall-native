@@ -83,13 +83,14 @@ load_trace :: proc(loader: ^Loader, trace: ^Trace, ui_state: ^UIState, trace_nam
 
 real_pos :: proc(p: ^Parser) -> i64 { return p.pos }
 chunk_pos :: proc(p: ^Parser) -> i64 { return p.pos - p.offset }
-get_chunk :: proc(p: ^Parser, fd: os.Handle, chunk_buffer: []u8) -> (int, bool) {
-	rd_sz, err2 := os.read_at(fd, chunk_buffer, p.pos)
-	if err2 != nil {
-		return 0, false
+get_chunk :: proc(p: ^Parser, fd: ^os.File, chunk_buffer: []u8) -> ([]u8, bool) {
+	p.offset = p.pos
+	rd_sz, err := os.read_at(fd, chunk_buffer, p.pos)
+	if err != nil && err != .EOF {
+		return nil, false
 	}
 
-	return rd_sz, true
+	return chunk_buffer[:rd_sz], true
 }
 
 setup_pid :: proc(trace: ^Trace, process_id: u32) -> int {
@@ -548,8 +549,8 @@ load_symbols_task :: proc(pool: ^Pool, raw_args: rawptr) {
 load_executable :: proc(trace: ^Trace, file_name: string, base_addr: u64) -> bool {
 	fmt.printf("Loading symbols from %s\n", file_name)
 
-	exec_buffer, ok := os.read_entire_file_from_filename(file_name)
-	if !ok {
+	exec_buffer, exec_err := os.read_entire_file(file_name, context.allocator)
+	if exec_err != nil {
 		post_error(trace, "Failed to load symbols from %s!", file_name)
 		return false
 	}
@@ -578,8 +579,8 @@ load_executable :: proc(trace: ^Trace, file_name: string, base_addr: u64) -> boo
 		}
 
 		debug_file_name := guess_debug_path(file_name)
-		debug_buffer, ok2 := os.read_entire_file_from_filename(debug_file_name)
-		if !ok2 {
+		debug_buffer, debug_err := os.read_entire_file(debug_file_name, context.allocator)
+		if debug_err != nil {
 			post_error(trace, "No debug info found!")
 			return false
 		}
@@ -670,14 +671,15 @@ load_spall_file :: proc(loader: ^Loader, trace: ^Trace, file_name: string) {
 	trace.total_size = total_size
 	fmt.printf("Loading %s, %M\n", trace.base_name, trace.total_size)
 
+	p := &trace.parser
 	header_buffer := [0x4000]u8{}
-	rd_sz, err3 := os.read_at(trace_fd, header_buffer[:], 0)
-	if err3 != nil {
+	header, header_ok := get_chunk(p, trace_fd, header_buffer[:])
+	if !header_ok {
 		post_error(trace, "Unable to read %s!", file_name)
 		return
 	}
 
-	magic, ok := slice_to_type(header_buffer[:], u64)
+	magic, ok := slice_to_type(header, u64)
 	if !ok {
 		post_error(trace, "File %s too small to be valid!", file_name)
 		return
@@ -686,7 +688,7 @@ load_spall_file :: proc(loader: ^Loader, trace: ^Trace, file_name: string) {
 	header_size : i64 = 0
 	file_type: FileType
 	if magic == spall_fmt.MANUAL_MAGIC {
-		hdr, ok := slice_to_type(header_buffer[:], spall_fmt.Manual_Header)
+		hdr, ok := slice_to_type(header, spall_fmt.Manual_Header)
 		if !ok {
 			post_error(trace, "%s is invalid!", file_name)
 			return
@@ -708,7 +710,7 @@ load_spall_file :: proc(loader: ^Loader, trace: ^Trace, file_name: string) {
 		}
 
 	} else if magic == spall_fmt.AUTO_MAGIC {
-		hdr, ok := slice_to_type(header_buffer[:], spall_fmt.Auto_Header)
+		hdr, ok := slice_to_type(header, spall_fmt.Auto_Header)
 		if !ok {
 			post_error(trace, "%s is invalid!", file_name)
 			return
@@ -730,7 +732,7 @@ load_spall_file :: proc(loader: ^Loader, trace: ^Trace, file_name: string) {
 		trace.stamp_scale = hdr.timestamp_unit
 		fmt.printf("Base address of executable: 0x%08x\n", hdr.base_address)
 
-		path_buffer := header_buffer[size_of(spall_fmt.Auto_Header):][:hdr.program_path_len]
+		path_buffer := header[size_of(spall_fmt.Auto_Header):][:hdr.program_path_len]
 		symbol_path := string(path_buffer)
 		if (opt.exe_path != "") {
 			symbol_path = opt.exe_path
@@ -746,7 +748,7 @@ load_spall_file :: proc(loader: ^Loader, trace: ^Trace, file_name: string) {
 
 		file_type = .AutoStream
 	} else {
-		leading_char := header_buffer[0]
+		leading_char := header[0]
 		if leading_char == ' '  || leading_char == '\n' ||
 		   leading_char == '\r' || leading_char == '\t' ||
 		   leading_char == '{'  || leading_char == '[' {
@@ -759,7 +761,6 @@ load_spall_file :: proc(loader: ^Loader, trace: ^Trace, file_name: string) {
 
 	fmt.printf("Loading trace with %v format!\n", file_type)
 
-	p := &trace.parser
 	p.pos += i64(header_size)
 
 	parsed_properly := false

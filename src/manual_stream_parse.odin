@@ -108,7 +108,7 @@ ms_v1_push_event :: proc(trace: ^Trace, process_id, thread_id: u32, event: ^Even
 	return p_idx, t_idx, len(depth.events)-1, true
 }
 
-ms_v1_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
+ms_v1_parse :: proc(trace: ^Trace, fd: ^os.File, header_size: i64) -> bool {
 	temp_ev := TempEvent{}
 	ev := Event{}
 	p := &trace.parser
@@ -116,14 +116,13 @@ ms_v1_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
 	chunk_buffer := make([]u8, 4 * 1024 * 1024)
 	defer delete(chunk_buffer)
 
-	read_size, err := os.read_at(fd, chunk_buffer, 0)
-	if err != nil {
+	full_chunk, ok := get_chunk(p, fd, chunk_buffer)
+	if !ok {
 		post_error(trace, "Unable to read file!")
 		return false
 	}
 
 	last_read: i64 = 0
-	full_chunk := chunk_buffer[:read_size]
 	load_loop: for p.pos < trace.total_size {
 		mem.zero(&temp_ev, size_of(TempEvent))
 		state := ms_v1_get_next_event(trace, full_chunk, &temp_ev)
@@ -136,15 +135,11 @@ ms_v1_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
 				last_read = p.pos
 			}
 
-			p.offset = p.pos
-
-			rd_sz, ok := get_chunk(p, fd, chunk_buffer)
+			full_chunk, ok = get_chunk(p, fd, chunk_buffer)
 			if !ok {
 				post_error(trace, "Failed to read file!")
 				return false
 			}
-
-			full_chunk = chunk_buffer[:rd_sz]
 			continue
 		case .Failure:
 			return false
@@ -391,21 +386,20 @@ ms_v2_get_next_buffer :: proc(trace: ^Trace, chunk: []u8, buffer_header: ^spall_
 	return .EventRead
 }
 
-ms_v2_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
+ms_v2_parse :: proc(trace: ^Trace, fd: ^os.File, header_size: i64) -> bool {
 	buffer_header := spall_fmt.Manual_Buffer_Header{}
 	p := &trace.parser
 
 	chunk_buffer := make([]u8, 4 * 1024 * 1024)
 	defer delete(chunk_buffer)
 
-	read_size, err := os.read_at(fd, chunk_buffer, 0)
-	if err != nil {
+	full_chunk, ok := get_chunk(p, fd, chunk_buffer)
+	if !ok {
 		post_error(trace, "Unable to read file!")
 		return false
 	}
 
 	last_read: i64 = 0
-	full_chunk := chunk_buffer[:read_size]
 	buffer_loop: for p.pos < trace.total_size {
 		state := ms_v2_get_next_buffer(trace, full_chunk, &buffer_header)
 
@@ -418,15 +412,11 @@ ms_v2_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
 				last_read = p.pos
 			}
 
-			p.offset = p.pos
-
-			rd_sz, ok := get_chunk(p, fd, chunk_buffer)
+			full_chunk, ok = get_chunk(p, fd, chunk_buffer)
 			if !ok {
 				post_error(trace, "Failed to read file!")
 				return false
 			}
-
-			full_chunk = chunk_buffer[:rd_sz]
 			continue buffer_loop
 		case .Failure:
 			return false
@@ -450,15 +440,11 @@ ms_v2_parse :: proc(trace: ^Trace, fd: os.Handle, header_size: i64) -> bool {
 					last_read = p.pos
 				}
 
-				p.offset = p.pos
-
-				rd_sz, ok := get_chunk(p, fd, chunk_buffer)
+				full_chunk, ok = get_chunk(p, fd, chunk_buffer)
 				if !ok {
 					post_error(trace, "Failed to read file!")
 					return false
 				}
-
-				full_chunk = chunk_buffer[:rd_sz]
 				continue ev_loop
 			case .Failure:
 				return false

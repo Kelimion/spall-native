@@ -6,7 +6,6 @@ import "base:runtime"
 
 import "core:fmt"
 import "core:os"
-import "core:os/os2"
 import "core:path/filepath"
 import "core:time"
 import "core:slice"
@@ -52,8 +51,7 @@ map_child_mem :: proc(my_task: darwin.task_t, child_task: darwin.task_t, addr: u
 	full_size := page_end_addr - page_start_addr
 
 	data: [^]u8
-	cur_prot : i32 = (i32)(darwin.VM_PROT_NONE)
-	max_prot : i32 = (i32)(darwin.VM_PROT_NONE)
+	cur_prot, max_prot: i32
 	if darwin.mach_vm_remap(my_task, &data, full_size, 0, 1, child_task, page_start_addr, false, &cur_prot, &max_prot, .Share) != .Success {
 		return
 	}
@@ -85,8 +83,7 @@ map_child_slice :: proc(my_task: darwin.task_t, child_task: darwin.task_t, addr:
 	full_size := page_end_addr - page_start_addr
 
 	data: [^]u8
-	cur_prot : i32 = (i32)(darwin.VM_PROT_NONE)
-	max_prot : i32 = (i32)(darwin.VM_PROT_NONE)
+	cur_prot, max_prot: i32
 	if darwin.mach_vm_remap(my_task, &data, full_size, 0, 1, child_task, page_start_addr, false, &cur_prot, &max_prot, .Share) != .Success {
 		return
 	}
@@ -386,7 +383,7 @@ sample_child :: proc(trace: ^Trace, program_name: string, path: string, args: []
 		sample_setup.has_setup = true
 	}
 
-	env_vars, e_err := os2.environ(context.temp_allocator)
+	env_vars, e_err := os.environ(context.temp_allocator)
     if e_err != nil {
         fmt.printf("Failed to get environ %v\n", e_err)
         return
@@ -397,11 +394,11 @@ sample_child :: proc(trace: ^Trace, program_name: string, path: string, args: []
 		envs[i] = string(env_vars[i])
 	}
 
-	dir, err := os2.get_working_directory(context.temp_allocator)
+	dir, err := os.get_working_directory(context.temp_allocator)
 	if err != nil { return }
 
 	if path != "" {
-		err = os2.set_working_directory(path)
+		err = os.set_working_directory(path)
 		if err != nil { return }
 	}
 

@@ -2,7 +2,6 @@
 package main
 
 import "core:c"
-import "core:sys/unix"
 import "core:os"
 import "core:fmt"
 import "core:strings"
@@ -56,39 +55,17 @@ pointer_cursor: xlib.Cursor
 text_cursor: xlib.Cursor
 
 open_file_dialog :: proc() -> (string, bool) {
-	buffer := [4096]u8{}
-	fds := [2]os.Handle{}
-	ret := unix.sys_pipe2(raw_data(&fds), 0)
-
-	pid, err := os.fork()
-	if err != os.ERROR_NONE {
+	state, stdout, _, err := os.process_exec({command = {"zenity", "--file-selection"}}, context.temp_allocator)
+	if err != nil {
 		fmt.printf("Spall uses Zenity for file dialogs! Please install Zenity or launch your trace via the command line, ex: spall <trace>\n")
-		unix.sys_close(int(fds[0]))
-		unix.sys_close(int(fds[1]))
 		return "", false
 	}
 
-	if pid == 0 {
-		unix.sys_dup2(int(fds[1]), 1)
-		unix.sys_close(int(fds[1]))
-		unix.sys_close(int(fds[0]))
-		os.execvp("zenity", []string{"--file-selection"})
-		os.exit(1)
+	path := strings.trim_right(string(stdout), "\n")
+	if !state.success || path == "" {
+		return "", false
 	}
-	unix.sys_close(int(fds[1]))
-
-	for {
-		ret_bytes := unix.sys_read(int(fds[0]), raw_data(buffer[:]), len(buffer))
-		if ret_bytes > 0 {
-			unix.sys_close(int(fds[0]))
-			return strings.clone_from_bytes(buffer[:ret_bytes-1]), true
-		} else {
-			break
-		}
-	}
-
-	unix.sys_close(int(fds[0]))
-	return "", false
+	return strings.clone(path), true
 }
 
 _normalize_key :: proc(v: xlib.KeySym) -> KeyType {
@@ -214,7 +191,8 @@ _get_dpi :: proc(x_display: ^xlib.Display) -> f32 {
 	}
 
 	dpi_str := string(cstring(value.addr))
-	dpi = f32(strconv.atof(dpi_str))
+	parsed_dpi, _ := strconv.parse_f64(dpi_str)
+	dpi = f32(parsed_dpi)
 	if dpi == 0 {
 		return 96
 	}
@@ -227,7 +205,7 @@ _create_cursor :: proc(display: ^xlib.Display, name: cstring, theme: cstring, si
 	if theme != nil {
 		img := xlib.cursorLibraryLoadImage(name, theme, size)
 		if img != nil {
-			cursor := xlib.cursorImageLoadCursor(display, img)
+			cursor := xlib.cursorImageLoadCursor(display, (^xlib.CursorImage)(img))
 			xlib.cursorImageDestroy(img)
 			return cursor
 		}
@@ -432,7 +410,7 @@ _resolve_key :: proc(x_display: ^xlib.Display, keycode: u8) -> KeyType {
 }
 
 _x11_get_window_property :: proc(gfx: ^GFX_Context, window: xlib.Window, property: xlib.Atom, type: xlib.Atom, val: ^rawptr) -> uint {
-	data : rawptr
+	data : [^]u8
 	actual_type: xlib.Atom
 	actual_fmt: i32
 	item_count, bytes_after: uint

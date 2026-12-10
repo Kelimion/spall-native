@@ -2,7 +2,7 @@
 
 taskkill /T /IM spall.exe 2>nul >nul
 
-rmdir /s /q bin
+if exist bin rmdir /s /q bin
 md bin
 
 
